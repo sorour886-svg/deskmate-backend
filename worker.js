@@ -63,19 +63,49 @@ function loadProviders(env) {
   return list;
 }
 
+// يحوّل محتوى الرسالة (نص أو أجزاء OpenAI المتعددة) إلى أجزاء موحّدة:
+// { type:'text', text } أو { type:'image', mimeType, data }
+function toParts(content) {
+  if (Array.isArray(content)) {
+    const parts = [];
+    for (const part of content) {
+      if (!part) continue;
+      if (part.type === 'text' && typeof part.text === 'string') parts.push({ type: 'text', text: part.text });
+      else if (part.type === 'image_url') {
+        const url = (part.image_url && (part.image_url.url || part.image_url)) || '';
+        const m = /^data:([^;]+);base64,(.+)$/.exec(String(url));
+        if (m) parts.push({ type: 'image', mimeType: m[1], data: m[2] });
+      }
+    }
+    return parts;
+  }
+  return [{ type: 'text', text: String(content || '') }];
+}
+
 function mergeTurns(messages) {
   const out = [];
   for (const m of messages) {
     const role = m.role === 'assistant' ? 'assistant' : 'user';
-    if (out.length && out[out.length - 1].role === role) out[out.length - 1].content += '\n\n' + m.content;
-    else out.push({ role, content: String(m.content || '') });
+    const parts = toParts(m.content);
+    if (out.length && out[out.length - 1].role === role) {
+      out[out.length - 1].parts = out[out.length - 1].parts.concat(parts);
+    } else {
+      out.push({ role, parts });
+    }
   }
-  if (out.length && out[0].role === 'assistant') out.unshift({ role: 'user', content: 'تابع المحادثة السابقة.' });
+  if (out.length && out[0].role === 'assistant') out.unshift({ role: 'user', parts: [{ type: 'text', text: 'تابع المحادثة السابقة.' }] });
   return out;
 }
 
+function textOf(turn) {
+  return turn.parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n\n');
+}
+
 function buildRequest(provider, messages, maxTokens) {
-  const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  const system = messages
+    .filter((m) => m.role === 'system')
+    .map((m) => (typeof m.content === 'string' ? m.content : toParts(m.content).filter((p) => p.type === 'text').map((p) => p.text).join('\n\n')))
+    .join('\n\n');
   const turns = mergeTurns(messages.filter((m) => m.role !== 'system'));
   const headers = { 'Content-Type': 'application/json' };
   let url = provider.url;
@@ -85,14 +115,29 @@ function buildRequest(provider, messages, maxTokens) {
     headers['x-goog-api-key'] = provider.key;
     url = url.replace(/\/+$/, '') + '/models/' + provider.model + ':generateContent';
     body = {
-      contents: turns.map((t) => ({ role: t.role === 'assistant' ? 'model' : 'user', parts: [{ text: t.content }] })),
+      contents: turns.map((t) => ({
+        role: t.role === 'assistant' ? 'model' : 'user',
+        parts: t.parts.map((p) => (p.type === 'image'
+          ? { inlineData: { mimeType: p.mimeType, data: p.data } }
+          : { text: p.text })),
+      })),
       generationConfig: { temperature: 0.3, maxOutputTokens: maxTokens },
     };
     if (system) body.systemInstruction = { parts: [{ text: system }] };
   } else if (provider.protocol === 'anthropic') {
     headers['x-api-key'] = provider.key;
     headers['anthropic-version'] = '2023-06-01';
-    body = { model: provider.model, max_tokens: maxTokens, temperature: 0.3, messages: turns };
+    body = {
+      model: provider.model,
+      max_tokens: maxTokens,
+      temperature: 0.3,
+      messages: turns.map((t) => ({
+        role: t.role,
+        content: t.parts.map((p) => (p.type === 'image'
+          ? { type: 'image', source: { type: 'base64', media_type: p.mimeType, data: p.data } }
+          : { type: 'text', text: p.text })),
+      })),
+    };
     if (system) body.system = system;
   } else {
     headers['Authorization'] = 'Bearer ' + provider.key;
@@ -100,9 +145,17 @@ function buildRequest(provider, messages, maxTokens) {
       headers['HTTP-Referer'] = 'https://deskmate.app';
       headers['X-Title'] = 'DeskMate';
     }
+    const openAiTurns = turns.map((t) => ({
+      role: t.role,
+      content: t.parts.length === 1 && t.parts[0].type === 'text'
+        ? t.parts[0].text
+        : t.parts.map((p) => (p.type === 'image'
+          ? { type: 'image_url', image_url: { url: 'data:' + p.mimeType + ';base64,' + p.data } }
+          : { type: 'text', text: p.text })),
+    }));
     body = {
       model: provider.model,
-      messages: system ? [{ role: 'system', content: system }].concat(turns) : turns,
+      messages: system ? [{ role: 'system', content: system }].concat(openAiTurns) : openAiTurns,
       temperature: 0.3,
       max_tokens: maxTokens,
       stream: false,
@@ -237,7 +290,9 @@ export default {
       return send(400, { error: { message: 'bad request' } });
     }
 
-    const messages = Array.isArray(payload.messages) ? payload.messages.filter((m) => m && typeof m.content === 'string') : [];
+    const messages = Array.isArray(payload.messages)
+      ? payload.messages.filter((m) => m && (typeof m.content === 'string' || Array.isArray(m.content)))
+      : [];
     if (!messages.length) return send(400, { error: { message: 'messages مطلوبة' } });
 
     const maxTokens = Math.min(Math.max(Number(payload.max_tokens) || 900, 1), 4000);
