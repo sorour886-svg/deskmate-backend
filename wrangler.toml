@@ -1,8 +1,10 @@
-name = "deskmate-proxy"
+name = "deskmate-backend"
 main = "worker.js"
 compatibility_date = "2026-12-23"
 
 # Secrets (set in the Cloudflare dashboard, never in this file):
 #   PROXY_TOKEN   - shared token the app sends as "Authorization: Bearer ..."
 #   GROQ_API_KEY  - Groq API key
-# Optional: AI_ORDER, RATE_MAX, MODEL_<PROVIDER>
+[vars]
+MODEL_GROQ = "openai/gpt-oss-120b"
+CLOUDFLARE_ACCOUNT_ID = "ca2513b8126b3b9ea2935113b1e35ceb"

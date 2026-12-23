@@ -3,7 +3,8 @@
 // Keys live only in Worker secrets (env), never in this code.
 
 const PROVIDERS = [
-  { id: 'groq', protocol: 'openai', url: 'https://api.groq.com/openai/v1/chat/completions', model: 'llama-3.3-70b-versatile', keyEnv: 'GROQ_API_KEY' },
+  { id: 'groq', protocol: 'openai', url: 'https://api.groq.com/openai/v1/chat/completions', model: 'openai/gpt-oss-120b', keyEnv: 'GROQ_API_KEY' },
+  { id: 'cloudflare', protocol: 'openai', url: 'https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions', model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', keyEnv: 'CLOUDFLARE_API_TOKEN' },
   { id: 'gemini', protocol: 'gemini', url: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-2.5-flash', keyEnv: 'GEMINI_API_KEY' },
   { id: 'openrouter', protocol: 'openai', url: 'https://openrouter.ai/api/v1/chat/completions', model: 'openrouter/free', keyEnv: 'OPENROUTER_API_KEY' },
   { id: 'cerebras', protocol: 'openai', url: 'https://api.cerebras.ai/v1/chat/completions', model: 'gpt-oss-120b', keyEnv: 'CEREBRAS_API_KEY' },
@@ -38,12 +39,16 @@ function rateLimited(ip, limit) {
   return rec.count > limit;
 }
 
+function expandEnv(value, env) {
+  return String(value).replace(/\$\{([A-Z0-9_]+)\}/g, (_, name) => env[name] || '');
+}
+
 function loadProviders(env) {
   const order = String(env.AI_ORDER || '').split(',').map((s) => s.trim()).filter(Boolean);
   let list = PROVIDERS.map((p) => ({
     id: p.id,
     protocol: p.protocol,
-    url: p.url,
+    url: expandEnv(p.url, env),
     model: env['MODEL_' + p.id.toUpperCase()] || p.model,
     key: String(env[p.keyEnv] || '').trim(),
     keyEnv: p.keyEnv,
