@@ -1,21 +1,13 @@
 {
-  "name": "deskmate-backend",
-  "version": "4.1.0",
+  "name": "deskmate-proxy",
+  "version": "1.0.0",
   "private": true,
-  "type": "module",
+  "description": "سيرفر وسيط بسيط لمساعد DeskMate: مفاتيح المزوّدين هنا فقط، مع تبديل تلقائي بينهم",
+  "main": "server.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js"
-  },
-  "dependencies": {
-    "cors": "^2.8.5",
-    "dotenv": "^16.4.7",
-    "express": "^5.1.0",
-    "express-rate-limit": "^8.1.0",
-    "helmet": "^8.1.0",
-    "openai": "^6.16.0"
+    "start": "node server.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=18"
   }
 }
