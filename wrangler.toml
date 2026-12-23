@@ -7,4 +7,5 @@ compatibility_date = "2026-12-23"
 #   GROQ_API_KEY  - Groq API key
 [vars]
 MODEL_GROQ = "openai/gpt-oss-120b"
+MODEL_GEMINI = "gemini-3.5-flash-lite"
 CLOUDFLARE_ACCOUNT_ID = "ca2513b8126b3b9ea2935113b1e35ceb"
