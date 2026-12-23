@@ -380,7 +380,11 @@ export default {
             if (d && d.data) { audio = d; break; }
           }
           if (!audio) { lastDetail = model + ': no audio (' + String(cand && cand.finishReason) + ')'; continue; }
-          const wav = pcmToWav(audio.data, Number(env.TTS_SAMPLE_RATE || 24000));
+          // معدل العيّنة الحقيقي من Gemini نفسه (audio/L16;codec=pcm;rate=24000) — مش تخمين
+          const mime = String(audio.mimeType || audio.mime_type || '');
+          const rateMatch = /rate=(\d+)/i.exec(mime);
+          const rate = rateMatch ? Number(rateMatch[1]) : Number(env.TTS_SAMPLE_RATE || 24000);
+          const wav = pcmToWav(audio.data, rate);
           return new Response(wav, {
             status: 200,
             headers: {
@@ -389,6 +393,7 @@ export default {
               'Cache-Control': 'no-store',
               'X-DeskMate-Model': model,
               'X-DeskMate-Voice': voice,
+              'X-DeskMate-Rate': String(rate),
             },
           });
         } catch (e) {
