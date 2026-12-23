@@ -18,7 +18,7 @@ const cooldownUntil = new Map();
 const lastError = new Map();
 const hits = new Map();
 const RATE_WINDOW_MS = 5 * 60 * 1000;
-const MAX_BODY_BYTES = 512 * 1024;
+const MAX_BODY_BYTES = 8 * 1024 * 1024; // PDFs/صور: حتى 8 ميجا
 const UPSTREAM_TIMEOUT_MS = 45000;
 
 function coolingDown(id) {
@@ -276,10 +276,39 @@ export default {
       return send(200, { ok: true, service: 'deskmate-proxy', runtime: 'cloudflare-workers', providers: list, order: list.map((p) => p.id) });
     }
 
-    if (url.pathname !== '/v1/chat' && url.pathname !== '/chat') return send(404, { error: { message: 'not found' } });
+    const isTranscribe = url.pathname === '/v1/transcribe' || url.pathname === '/transcribe';
+    if (!isTranscribe && url.pathname !== '/v1/chat' && url.pathname !== '/chat') return send(404, { error: { message: 'not found' } });
     if (request.method !== 'POST') return send(405, { error: { message: 'method not allowed' } });
     if (!authorized(request, token)) return send(401, { error: { message: 'unauthorized' } });
     if (rateLimited(ip, Number(env.RATE_MAX || 60))) return send(429, { error: { message: 'too many requests' } });
+
+    // ===== تفريغ صوتي (Whisper على Groq) =====
+    if (isTranscribe) {
+      const groqKey = String(env.GROQ_API_KEY || '').trim();
+      if (!groqKey) return send(503, { error: { message: 'no transcription key' } });
+      let form;
+      try { form = await request.formData(); } catch (e) { return send(400, { error: { message: 'multipart مطلوب' } }); }
+      const file = form.get('file');
+      if (!file || typeof file === 'string') return send(400, { error: { message: 'file مطلوب' } });
+      const upstream = new FormData();
+      upstream.append('file', file, file.name || 'voice.m4a');
+      upstream.append('model', String(env.WHISPER_MODEL || 'whisper-large-v3'));
+      upstream.append('language', String(form.get('language') || 'ar'));
+      upstream.append('response_format', 'json');
+      let res;
+      try {
+        res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+          method: 'POST', headers: { Authorization: 'Bearer ' + groqKey }, body: upstream,
+        });
+      } catch (e) {
+        return send(502, { error: { message: 'transcription network error' } });
+      }
+      const raw = await res.text();
+      if (!res.ok) return send(res.status === 429 ? 429 : 502, { error: { message: 'transcription failed', detail: raw.slice(0, 300) } });
+      let parsed = {};
+      try { parsed = JSON.parse(raw); } catch (e) { }
+      return send(200, { text: String(parsed.text || '').trim() });
+    }
 
     let payload;
     try {
