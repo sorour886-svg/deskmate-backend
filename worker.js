@@ -240,6 +240,33 @@ async function chat(providers, messages, modelOverride, providerId, maxTokens) {
   return { ok: false, status: 429, message: 'كل المزوّدين مشغولين أو فشلوا الآن.', attempts };
 }
 
+function pcmToWav(base64, sampleRate) {
+  const bin = atob(base64);
+  const len = bin.length;
+  const pcm = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) pcm[i] = bin.charCodeAt(i);
+  const header = new ArrayBuffer(44);
+  const view = new DataView(header);
+  const writeStr = (off, s) => { for (let i = 0; i < s.length; i += 1) view.setUint8(off + i, s.charCodeAt(i)); };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + len, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, len, true);
+  const out = new Uint8Array(44 + len);
+  out.set(new Uint8Array(header), 0);
+  out.set(pcm, 44);
+  return out;
+}
+
 function send(status, obj, extraHeaders) {
   return new Response(JSON.stringify(obj), {
     status,
@@ -277,7 +304,8 @@ export default {
     }
 
     const isTranscribe = url.pathname === '/v1/transcribe' || url.pathname === '/transcribe';
-    if (!isTranscribe && url.pathname !== '/v1/chat' && url.pathname !== '/chat') return send(404, { error: { message: 'not found' } });
+    const isTts = url.pathname === '/v1/tts' || url.pathname === '/tts';
+    if (!isTranscribe && !isTts && url.pathname !== '/v1/chat' && url.pathname !== '/chat') return send(404, { error: { message: 'not found' } });
     if (request.method !== 'POST') return send(405, { error: { message: 'method not allowed' } });
     if (!authorized(request, token)) return send(401, { error: { message: 'unauthorized' } });
     if (rateLimited(ip, Number(env.RATE_MAX || 60))) return send(429, { error: { message: 'too many requests' } });
@@ -308,6 +336,66 @@ export default {
       let parsed = {};
       try { parsed = JSON.parse(raw); } catch (e) { }
       return send(200, { text: String(parsed.text || '').trim() });
+    }
+
+    // ===== صوت طبيعي بالعربي (Gemini TTS) — بيرجّع WAV جاهز للتشغيل =====
+    if (isTts) {
+      const key = String(env.GEMINI_API_KEY || '').trim();
+      if (!key) return send(503, { error: { message: 'no tts key' } });
+      let body = {};
+      try { body = JSON.parse((await request.text()) || '{}'); } catch (e) { return send(400, { error: { message: 'bad request' } }); }
+      const text = String(body.text || '').slice(0, 900).trim();
+      if (!text) return send(400, { error: { message: 'text مطلوب' } });
+      const voice = String(body.voice || env.TTS_VOICE || 'Kore');
+      const style = String(body.style || 'Egyptian Arabic, Cairo, a young man talking to a friend - warm, relaxed, conversational, not formal.');
+      const models = [
+        String(env.TTS_MODEL || '').trim(),
+        'gemini-2.5-flash-preview-tts',
+        'gemini-2.5-pro-preview-tts',
+        'gemini-2.0-flash-preview-tts',
+      ].filter(Boolean);
+      let lastDetail = '';
+      for (const model of models) {
+        try {
+          const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
+            method: 'POST',
+            headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: style + '\n\n' + text }] }],
+              generationConfig: {
+                responseModalities: ['AUDIO'],
+                speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
+              },
+            }),
+          });
+          const raw = await res.text();
+          if (!res.ok) { lastDetail = model + ': ' + raw.slice(0, 180); continue; }
+          let parsed = {};
+          try { parsed = JSON.parse(raw); } catch (e) { lastDetail = model + ': bad json'; continue; }
+          const cand = (parsed.candidates && parsed.candidates[0]) || null;
+          const parts = (cand && cand.content && cand.content.parts) || [];
+          let audio = null;
+          for (const p of parts) {
+            const d = p.inlineData || p.inline_data;
+            if (d && d.data) { audio = d; break; }
+          }
+          if (!audio) { lastDetail = model + ': no audio (' + String(cand && cand.finishReason) + ')'; continue; }
+          const wav = pcmToWav(audio.data, Number(env.TTS_SAMPLE_RATE || 24000));
+          return new Response(wav, {
+            status: 200,
+            headers: {
+              'Content-Type': 'audio/wav',
+              'Content-Length': String(wav.byteLength),
+              'Cache-Control': 'no-store',
+              'X-DeskMate-Model': model,
+              'X-DeskMate-Voice': voice,
+            },
+          });
+        } catch (e) {
+          lastDetail = model + ': ' + String((e && e.message) || e);
+        }
+      }
+      return send(502, { error: { message: 'tts failed', detail: lastDetail.slice(0, 300) } });
     }
 
     let payload;
