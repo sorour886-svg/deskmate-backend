@@ -414,32 +414,34 @@ export default {
  const iso = (ms) => new Date(ms).toISOString().replace(/\.000Z$/, 'Z');
  const expireTime = iso(nowMs + liveMinutes * 60000);
  const newSessionExpireTime = iso(nowMs + 60000);
- const upstreamBody = {
- uses: 1,
- expireTime,
- newSessionExpireTime,
- liveConnectConstraints: {
- model: liveModel,
- config: { sessionResumption: {}, responseModalities: ['AUDIO'] },
- },
- };
- let liveRes;
- let liveRaw = '';
- try {
- liveRes = await fetch('https://generativelanguage.googleapis.com/v1beta/auth_tokens', {
+ const baseBody = { uses: 1, expireTime, newSessionExpireTime };
+ const constrainedBody = Object.assign({}, baseBody, {
+ bidiGenerateContentSetup: { model: 'models/' + liveModel },
+ });
+ const callUpstream = async (payloadBody) => {
+ const r = await fetch('https://generativelanguage.googleapis.com/v1beta/auth_tokens', {
  method: 'POST',
  headers: { 'x-goog-api-key': liveKey, 'Content-Type': 'application/json' },
- body: JSON.stringify(upstreamBody),
+ body: JSON.stringify(payloadBody),
  });
- liveRaw = await liveRes.text();
+ return { ok: r.ok, status: r.status, raw: await r.text() };
+ };
+ let attempt;
+ let constrained = true;
+ try {
+ attempt = await callUpstream(constrainedBody);
+ if (!attempt.ok && attempt.status === 400) {
+ constrained = false;
+ attempt = await callUpstream(baseBody);
+ }
  } catch (e) {
  return send(502, { error: { message: 'live token network error' } });
  }
- if (!liveRes.ok) return send(liveRes.status === 429 ? 429 : 502, { error: { message: 'live token failed', detail: liveRaw.slice(0, 300) } });
+ if (!attempt.ok) return send(attempt.status === 429 ? 429 : 502, { error: { message: 'live token failed', detail: attempt.raw.slice(0, 300) } });
  let liveParsed = {};
- try { liveParsed = JSON.parse(liveRaw); } catch (e) { }
+ try { liveParsed = JSON.parse(attempt.raw); } catch (e) { }
  const liveToken = String(liveParsed.name || liveParsed.token || '');
- if (!liveToken) return send(502, { error: { message: 'live token missing', detail: liveRaw.slice(0, 300) } });
+ if (!liveToken) return send(502, { error: { message: 'live token missing', detail: attempt.raw.slice(0, 300) } });
  const wsBase = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
  return send(200, {
  token: liveToken,
@@ -447,6 +449,7 @@ export default {
  model: liveModel,
  expiresAt: expireTime,
  newSessionExpiresAt: newSessionExpireTime,
+ constrained,
  uses: 1,
  });
  }
