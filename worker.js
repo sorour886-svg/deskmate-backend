@@ -442,7 +442,7 @@ export default {
  try { liveParsed = JSON.parse(attempt.raw); } catch (e) { }
  const liveToken = String(liveParsed.name || liveParsed.token || '');
  if (!liveToken) return send(502, { error: { message: 'live token missing', detail: attempt.raw.slice(0, 300) } });
- const wsBase = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
+ const wsBase = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
  return send(200, {
  token: liveToken,
  wsUrl: wsBase + '?access_token=' + encodeURIComponent(liveToken),
