@@ -6,11 +6,6 @@ const PROVIDERS = [
  { id: 'groq', protocol: 'openai', url: 'https://api.groq.com/openai/v1/chat/completions', model: 'openai/gpt-oss-120b', keyEnv: 'GROQ_API_KEY' },
  { id: 'cloudflare', protocol: 'openai', url: 'https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions', model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', keyEnv: 'CLOUDFLARE_API_TOKEN' },
  { id: 'gemini', protocol: 'gemini', url: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-2.5-flash', keyEnv: 'GEMINI_API_KEY' },
- { id: 'openrouter', protocol: 'openai', url: 'https://openrouter.ai/api/v1/chat/completions', model: 'openrouter/free', keyEnv: 'OPENROUTER_API_KEY' },
- { id: 'cerebras', protocol: 'openai', url: 'https://api.cerebras.ai/v1/chat/completions', model: 'gpt-oss-120b', keyEnv: 'CEREBRAS_API_KEY' },
- { id: 'mistral', protocol: 'openai', url: 'https://api.mistral.ai/v1/chat/completions', model: 'mistral-small-latest', keyEnv: 'MISTRAL_API_KEY' },
- { id: 'deepseek', protocol: 'openai', url: 'https://api.deepseek.com/v1/chat/completions', model: 'deepseek-v4-flash', keyEnv: 'DEEPSEEK_API_KEY' },
- { id: 'anthropic', protocol: 'anthropic', url: 'https://api.anthropic.com/v1/messages', model: 'claude-haiku-5-5', keyEnv: 'ANTHROPIC_API_KEY' },
 ];
 
 // Per-isolate cooldown + rate limit state (best effort; Workers isolates are short lived).
@@ -141,10 +136,6 @@ function buildRequest(provider, messages, maxTokens) {
  if (system) body.system = system;
  } else {
  headers['Authorization'] = 'Bearer ' + provider.key;
- if (provider.id === 'openrouter') {
- headers['HTTP-Referer'] = 'https://deskmate.app';
- headers['X-Title'] = 'DeskMate';
- }
  const openAiTurns = turns.map((t) => ({
  role: t.role,
  content: t.parts.length === 1 && t.parts[0].type === 'text'
@@ -349,12 +340,7 @@ export default {
  if (!text) return send(400, { error: { message: 'text مطلوب' } });
  const voice = String(body.voice || env.TTS_VOICE || 'Kore');
  const style = String(body.style || 'Egyptian Arabic, Cairo, a young man talking to a friend - warm, relaxed, conversational, not formal.');
- const models = [
- String(env.TTS_MODEL || '').trim(),
- 'gemini-2.5-flash-preview-tts',
- 'gemini-2.5-pro-preview-tts',
- 'gemini-2.0-flash-preview-tts',
- ].filter(Boolean);
+ const models = ['gemini-2.5-flash-preview-tts'];
  let lastDetail = '';
  for (const model of models) {
  try {
@@ -481,4 +467,3 @@ export default {
  });
  },
 };
-
